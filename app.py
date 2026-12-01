@@ -1,541 +1,482 @@
 from __future__ import annotations
 
 import re
-import unicodedata
+from pathlib import Path
 from typing import Any
 
 import pandas as pd
-import plotly.graph_objects as go
 import streamlit as st
-from plotly.subplots import make_subplots
 
 
 st.set_page_config(
-    page_title="Control de obra | Dashboard ejecutivo",
+    page_title="Presupuesto y recursos de obra",
     page_icon="🏗️",
     layout="wide",
 )
 
-
-# Nombres internos consistentes para los datos demo y los archivos cargados.
-COLUMNAS = [
-    "Capítulo",
-    "Partida",
-    "Unidad",
-    "Metrado",
-    "Presupuesto",
-    "Costo Real",
-    "Avance Programado %",
-    "Avance Real %",
-    "Estado",
-    "Responsable",
-    "Observaciones",
+ARCHIVO_PROYECTO = Path(__file__).with_name("ITEMIZADO G1.xlsx")
+INTEGRANTES = [
+    {
+        "nombre": "Leonardo Alvear",
+        "cargo": "Administrador de Obra (Profesional Residente, Jornada Completa)",
+        "descripcion": (
+            "Egresado de la Universidad del Bío-Bío (UBB), con formación en administración "
+            "de proyectos, liderazgo operativo y control presupuestario. Coordina las áreas "
+            "del proyecto en terreno y actúa como contraparte ante la Gerencia, la Inspección "
+            "Técnica de Obra (ITO Municipalidad / SECPLA / SERVIU Biobío) y la comunidad "
+            "(Consejo Vecinal y Equipo de Barrio), velando por el cumplimiento de los plazos, "
+            "costos y estándares contractuales."
+        ),
+    },
+    {
+        "nombre": "Ricardo Barra",
+        "cargo": "Encargado de Control de Calidad y Medioambiente",
+        "descripcion": (
+            "Profesional con formación en la Universidad del Bío-Bío (UBB), especializado "
+            "en aseguramiento de la calidad constructiva y gestión ambiental. Supervisa el "
+            "cumplimiento de las Especificaciones Técnicas (EETT), la normativa vigente y "
+            "los protocolos de ensayo; además, vela por el manejo responsable de residuos, "
+            "la mitigación de impactos en el entorno y la revisión de observaciones de la ITO."
+        ),
+    },
+    {
+        "nombre": "Sergio Figueroa",
+        "cargo": "Jefe de Terreno / Capataz",
+        "descripcion": (
+            "Profesional formado en la Universidad del Bío-Bío (UBB), con enfoque en "
+            "ejecución operativa, productividad y dirección de cuadrillas. Coordina los "
+            "frentes de obra gruesa, especialidades (electricidad y gasfitería), terminaciones "
+            "y subcontratos, manteniendo el orden y la coordinación diaria de la faena."
+        ),
+    },
+    {
+        "nombre": "Ignacio Haponiuk",
+        "cargo": "Administrador de Compras y Logística",
+        "descripcion": (
+            "Egresado de la Universidad del Bío-Bío (UBB), especializado en abastecimiento, "
+            "gestión de proveedores y control de bodega. Gestiona cotizaciones, órdenes de "
+            "compra y suministro de materiales críticos —como hormigón, acero, áridos y "
+            "terminaciones—, buscando optimizar costos y prevenir quiebres de stock."
+        ),
+    },
+    {
+        "nombre": "Karla Jérez",
+        "cargo": "Encargada de Oficina Técnica (Planificación y Costos)",
+        "descripcion": (
+            "Profesional de la Universidad del Bío-Bío (UBB), con experiencia en control de "
+            "gestión, programación de obras y análisis de costos. Gestiona Carta Gantt, "
+            "cubicaciones, estados de pago y desviaciones presupuestarias mediante herramientas "
+            "analíticas y tableros de control, apoyando la toma de decisiones de la Administración "
+            "de Obra y la Gerencia."
+        ),
+    },
 ]
 
-ALIAS_COLUMNAS = {
-    "capitulo": "Capítulo",
-    "chapter": "Capítulo",
-    "partida": "Partida",
-    "descripcion": "Partida",
-    "designacion": "Partida",
-    "actividad": "Partida",
-    "item description": "Partida",
-    "item": "Código",
-    "codigo": "Código",
-    "unidad": "Unidad",
-    "unit": "Unidad",
-    "u": "Unidad",
-    "metrado": "Metrado",
-    "cantidad": "Metrado",
-    "cant": "Metrado",
-    "qty": "Metrado",
-    "quantity": "Metrado",
-    "presupuesto": "Presupuesto",
-    "total presupuesto": "Presupuesto",
-    "presupuesto total": "Presupuesto",
-    "monto presupuestado": "Presupuesto",
-    "budget": "Presupuesto",
-    "total": "Presupuesto",
-    "costo real": "Costo Real",
-    "costo ejecutado": "Costo Real",
-    "gasto real": "Costo Real",
-    "gasto": "Costo Real",
-    "ejecutado": "Costo Real",
-    "actual cost": "Costo Real",
-    "avance programado": "Avance Programado %",
-    "avance programado %": "Avance Programado %",
-    "progreso programado": "Avance Programado %",
-    "planned progress": "Avance Programado %",
-    "programmed progress": "Avance Programado %",
-    "avance real": "Avance Real %",
-    "avance real %": "Avance Real %",
-    "progreso real": "Avance Real %",
-    "actual progress": "Avance Real %",
-    "estado": "Estado",
-    "status": "Estado",
-    "responsable": "Responsable",
-    "encargado": "Responsable",
-    "responsible": "Responsable",
-    "observaciones": "Observaciones",
-    "observacion": "Observaciones",
-    "comentarios": "Observaciones",
-    "observations": "Observaciones",
-}
 
-
-def crear_datos_demo() -> pd.DataFrame:
-    """Entrega un conjunto pequeño pero variado para probar el dashboard."""
-    return pd.DataFrame(
-        [
-            ["1. Instalación de faena", "Cierre perimetral provisorio", "m", 120, 3_600_000, 3_420_000, 100, 100, "Completada", "M. Rojas", "Recepción conforme."],
-            ["1. Instalación de faena", "Oficinas y bodegas", "m²", 48, 5_800_000, 4_100_000, 100, 72, "En curso", "M. Rojas", "Falta conexión eléctrica definitiva."],
-            ["2. Obra gruesa", "Excavación de fundaciones", "m³", 185, 7_400_000, 7_250_000, 100, 98, "En curso", "C. Muñoz", "Pendiente retiro de material en eje C."],
-            ["2. Obra gruesa", "Hormigón de fundaciones", "m³", 92, 18_400_000, 14_900_000, 90, 74, "Atrasada", "C. Muñoz", "Revisar disponibilidad de moldajes."],
-            ["2. Obra gruesa", "Estructura de acero", "kg", 8200, 32_800_000, 20_600_000, 70, 52, "Crítica", "P. Araya", "Atraso en despacho de perfiles."],
-            ["3. Terminaciones", "Tabiquería interior", "m²", 560, 16_800_000, 8_100_000, 55, 42, "En curso", "A. Soto", "Avance según sectorización acordada."],
-            ["3. Terminaciones", "Revestimiento de pisos", "m²", 410, 14_350_000, 2_000_000, 30, 12, "Atrasada", "A. Soto", "Esperando entrega de cerámicas."],
-            ["3. Terminaciones", "Pintura interior", "m²", 760, 9_120_000, 0, 10, 0, "En curso", "L. Pérez", "Inicio programado para la próxima semana."],
-            ["4. Instalaciones", "Red de agua potable", "m", 230, 11_500_000, 9_800_000, 85, 78, "En curso", "J. Díaz", "Prueba de presión parcial aprobada."],
-            ["4. Instalaciones", "Canalización eléctrica", "m", 390, 13_650_000, 11_900_000, 95, 92, "En curso", "J. Díaz", "Pendiente certificación de circuito."],
-        ],
-        columns=COLUMNAS,
-    )
-
-
-def normalizar_texto(valor: Any) -> str:
+def normalizar(valor: Any) -> str:
     texto = "" if pd.isna(valor) else str(valor).strip().lower()
-    texto = unicodedata.normalize("NFKD", texto)
-    texto = "".join(caracter for caracter in texto if not unicodedata.combining(caracter))
-    return re.sub(r"\s+", " ", texto)
+    reemplazos = str.maketrans("áéíóúüñ", "aeiouun")
+    return re.sub(r"\s+", " ", texto.translate(reemplazos))
 
 
-def normalizar_numero(valor: Any) -> float:
-    """Convierte números con separadores decimales habituales en Excel."""
+def numero(valor: Any) -> float:
     if pd.isna(valor) or valor == "":
         return 0.0
     if isinstance(valor, (int, float)):
         return float(valor)
-
-    bruto = str(valor).strip()
-    if bruto.lower() in {"-", "—", "n/a", "na", "s/i"}:
+    texto = re.sub(r"[^\d,.\-]", "", str(valor).strip())
+    if not texto or texto in {"-", ".", ","}:
         return 0.0
-    texto = re.sub(r"[^\d,.\-]", "", bruto)
-    if not texto:
-        raise ValueError(f"Valor numérico no reconocido: {valor!r}")
     if "," in texto and "." in texto:
         decimal = "," if texto.rfind(",") > texto.rfind(".") else "."
         miles = "." if decimal == "," else ","
         texto = texto.replace(miles, "").replace(decimal, ".")
     elif "," in texto:
-        partes = texto.split(",")
-        texto = "".join(partes) if len(partes[-1]) == 3 and len(partes) > 1 else ".".join(partes)
+        grupos = texto.split(",")
+        texto = "".join(grupos) if len(grupos[-1]) == 3 else ".".join(grupos)
     elif "." in texto:
-        partes = texto.split(".")
-        if len(partes) > 1 and len(partes[-1]) == 3:
-            texto = "".join(partes)
+        grupos = texto.split(".")
+        if len(grupos) > 1 and len(grupos[-1]) == 3:
+            texto = "".join(grupos)
     try:
         return float(texto)
     except ValueError as error:
-        raise ValueError(f"Valor numérico no reconocido: {valor!r}") from error
+        raise ValueError(f"No se pudo interpretar el monto {valor!r}.") from error
 
 
-def buscar_fila_encabezado(datos: pd.DataFrame) -> int:
-    """Busca la fila con más encabezados reconocibles, aun con títulos arriba."""
-    mejor_fila = -1
-    mejor_puntaje = 0
-    for indice, fila in datos.head(40).iterrows():
-        valores = {normalizar_texto(valor) for valor in fila if not pd.isna(valor)}
-        puntaje = sum(valor in ALIAS_COLUMNAS for valor in valores)
-        tiene_partida = any(ALIAS_COLUMNAS.get(valor) == "Partida" for valor in valores)
-        if puntaje > mejor_puntaje and (tiene_partida or {"item", "designacion"}.issubset(valores)):
-            mejor_fila, mejor_puntaje = indice, puntaje
-    return mejor_fila
+def fila_encabezado(datos: pd.DataFrame, palabras: set[str]) -> int:
+    for indice, fila in datos.head(30).iterrows():
+        valores = {normalizar(valor) for valor in fila if not pd.isna(valor)}
+        if palabras.issubset(valores):
+            return int(indice)
+    return -1
 
 
-def cargar_excel(archivo: Any) -> pd.DataFrame:
-    """Lee la primera hoja, identifica encabezados y adapta nombres de columnas."""
-    datos = pd.read_excel(archivo, sheet_name=0, header=None, engine="openpyxl")
-    fila_encabezado = buscar_fila_encabezado(datos)
-    if fila_encabezado < 0:
-        raise ValueError(
-            "No se encontró una fila de encabezados reconocible. "
-            "Incluye al menos una columna Partida/Descripción."
-        )
-
-    encabezados = []
-    for indice, valor in enumerate(datos.iloc[fila_encabezado].tolist()):
-        nombre = str(valor).strip() if not pd.isna(valor) else ""
-        encabezados.append(nombre or f"columna_{indice}")
-
-    tabla = datos.iloc[fila_encabezado + 1 :].copy()
-    tabla.columns = encabezados
-    tabla = tabla.dropna(how="all")
-    renombres = {}
-    for nombre in tabla.columns:
-        alias = normalizar_texto(nombre)
-        if alias in ALIAS_COLUMNAS:
-            renombres[nombre] = ALIAS_COLUMNAS[alias]
-    tabla = tabla.rename(columns=renombres)
-
-    if "Partida" not in tabla.columns:
-        raise ValueError("El Excel debe incluir una columna Partida, Descripción o Designación.")
-
-    if "Código" in tabla.columns:
-        codigo = tabla["Código"].fillna("").astype(str).str.strip()
-        descripcion = tabla["Partida"].fillna("").astype(str).str.strip()
-        tiene_codigo = codigo.ne("") & codigo.ne("nan")
-        tabla["Partida"] = (codigo.where(tiene_codigo, "") + " " + descripcion).str.strip()
-
-    # En presupuestos jerárquicos como ITEM / DESIGNACIÓN, el código raíz
-    # identifica el capítulo; el texto de las filas raíz se conserva como nombre.
-    if "Capítulo" not in tabla.columns and "Código" in tabla.columns:
-        capitulo_actual = "Sin capítulo"
-        capitulos = []
-        for _, fila in tabla.iterrows():
-            codigo = str(fila.get("Código", "")).strip()
-            descripcion = str(fila.get("Partida", "")).strip()
-            codigo_limpio = codigo.split(" ", maxsplit=1)[0]
-            if codigo_limpio and "." not in codigo_limpio and codigo_limpio.lower() != "nan":
-                capitulo_actual = descripcion or f"Capítulo {codigo_limpio}"
-            capitulos.append(capitulo_actual)
-        tabla["Capítulo"] = capitulos
-
-    for columna in COLUMNAS:
-        if columna not in tabla.columns:
-            tabla[columna] = "" if columna in {"Capítulo", "Partida", "Unidad", "Estado", "Responsable", "Observaciones"} else 0
-
-    tabla = tabla[COLUMNAS].copy()
-    tabla["Partida"] = tabla["Partida"].fillna("").astype(str).str.strip()
-    tabla = tabla[tabla["Partida"].ne("") & tabla["Partida"].str.lower().ne("nan")].copy()
-    for columna in ("Metrado", "Presupuesto", "Costo Real", "Avance Programado %", "Avance Real %"):
-        tabla[columna] = tabla[columna].map(normalizar_numero)
-
-    # Excel suele guardar porcentajes como fracciones (por ejemplo, 0.42).
-    for columna in ("Avance Programado %", "Avance Real %"):
-        if not tabla.empty and tabla[columna].max() <= 1:
-            tabla[columna] = tabla[columna] * 100
-
-    tabla["Capítulo"] = tabla["Capítulo"].fillna("").astype(str).str.strip().replace("", "Sin capítulo")
-    return preparar_estados(tabla.reset_index(drop=True))
+def leer_tabla(excel: pd.ExcelFile, hoja: str, encabezados: set[str]) -> pd.DataFrame:
+    datos = pd.read_excel(excel, sheet_name=hoja, header=None, engine="openpyxl")
+    indice = fila_encabezado(datos, encabezados)
+    if indice < 0:
+        raise ValueError(f"No se encontró el encabezado esperado en la hoja «{hoja}».")
+    nombres = [
+        normalizar(valor) if not pd.isna(valor) else f"columna_{col}"
+        for col, valor in enumerate(datos.iloc[indice].tolist())
+    ]
+    tabla = datos.iloc[indice + 1 :].copy()
+    tabla.columns = nombres
+    return tabla.dropna(how="all").reset_index(drop=True)
 
 
-def preparar_estados(datos: pd.DataFrame) -> pd.DataFrame:
-    """Completa responsables y clasifica el estado con indicadores visuales."""
-    datos = datos.copy()
-    datos["Unidad"] = datos["Unidad"].fillna("").astype(str).replace("nan", "")
-    datos["Responsable"] = datos["Responsable"].fillna("").astype(str).str.strip().replace("", "Sin asignar")
-    datos["Observaciones"] = datos["Observaciones"].fillna("").astype(str).str.strip()
+def cargar_partidas(excel: pd.ExcelFile) -> tuple[pd.DataFrame, float | None]:
+    datos = pd.read_excel(excel, sheet_name="PPTO MODIFICADO", header=None, engine="openpyxl")
+    indice = fila_encabezado(datos, {"item", "designacion", "u", "cant", "valor", "total"})
+    if indice < 0:
+        raise ValueError("No se encontró el detalle de partidas en «PPTO MODIFICADO».")
 
-    def clasificar(fila: pd.Series) -> str:
-        estado = normalizar_texto(fila["Estado"])
-        if any(palabra in estado for palabra in ("complet", "terminad", "finaliz", "cerrad")):
-            return "🟢 Completada"
-        if any(palabra in estado for palabra in ("atras", "retras", "critic", "critica", "critical")):
-            return "🔴 Atrasada / crítica"
-        if fila["Avance Real %"] >= 100:
-            return "🟢 Completada"
-        if fila["Avance Programado %"] - fila["Avance Real %"] > 5:
-            return "🔴 Atrasada / crítica"
-        return "🟡 En curso"
+    columnas = [normalizar(valor) for valor in datos.iloc[indice].tolist()]
+    posiciones = {nombre: columnas.index(nombre) for nombre in columnas if nombre}
+    cuerpo = datos.iloc[indice + 1 :]
 
-    datos["Estado"] = datos.apply(clasificar, axis=1)
-    return datos
-
-
-def formatear_moneda(valor: float) -> str:
-    return f"-${abs(valor):,.0f}" if valor < 0 else f"${valor:,.0f}"
-
-
-def avance_ponderado(datos: pd.DataFrame, columna: str) -> float:
-    if datos.empty:
-        return 0.0
-    pesos = datos["Metrado"].clip(lower=0)
-    if pesos.sum() > 0:
-        return float((datos[columna] * pesos).sum() / pesos.sum())
-    return float(datos[columna].mean())
-
-
-def dibujar_detalle(partida: pd.Series, titulo: str = "Ficha técnica de la partida") -> None:
-    st.markdown(f"#### {titulo}: {partida['Partida']}")
-    st.caption(f"Capítulo: {partida['Capítulo']} · Unidad: {partida['Unidad'] or '—'}")
-
-    avance = float(partida["Avance Real %"])
-    metrado_ejecutado = float(partida["Metrado"]) * avance / 100
-    met_col, resp_col = st.columns(2)
-    met_col.metric(
-        "Metrado ejecutado",
-        f"{metrado_ejecutado:,.2f} {partida['Unidad']}".strip(),
-        help=f"Metrado contratado: {partida['Metrado']:,.2f} {partida['Unidad']}".strip(),
-    )
-    resp_col.metric("Responsable", partida["Responsable"])
-
-    figura = make_subplots(
-        rows=1,
-        cols=2,
-        subplot_titles=("Avance físico (%)", "Presupuesto y gasto ($)"),
-        horizontal_spacing=0.16,
-    )
-    figura.add_trace(
-        go.Bar(
-            x=[partida["Avance Programado %"], partida["Avance Real %"]],
-            y=["Programado", "Real"],
-            orientation="h",
-            marker_color=["#8aa2c8", "#168b78"],
-            text=[f"{partida['Avance Programado %']:.1f}%", f"{partida['Avance Real %']:.1f}%"],
-            textposition="auto",
-            showlegend=False,
-        ),
-        row=1,
-        col=1,
-    )
-    figura.add_trace(
-        go.Bar(
-            x=[partida["Presupuesto"], partida["Costo Real"]],
-            y=["Presupuesto", "Gasto real"],
-            orientation="h",
-            marker_color=["#8aa2c8", "#d18b45"],
-            text=[formatear_moneda(partida["Presupuesto"]), formatear_moneda(partida["Costo Real"])],
-            textposition="auto",
-            showlegend=False,
-        ),
-        row=1,
-        col=2,
-    )
-    figura.update_layout(
-        height=280,
-        margin=dict(l=8, r=8, t=48, b=8),
-        paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="rgba(0,0,0,0)",
-        font=dict(color="#35445a"),
-        bargap=0.35,
-    )
-    figura.update_xaxes(title_text="Porcentaje", ticksuffix="%", rangemode="tozero", row=1, col=1)
-    figura.update_xaxes(title_text="Monto", tickprefix="$", separatethousands=True, rangemode="tozero", row=1, col=2)
-    figura.update_yaxes(autorange="reversed")
-    st.plotly_chart(figura, width="stretch", config={"displayModeBar": False})
-
-    st.markdown("**Observaciones técnicas de terreno**")
-    st.info(partida["Observaciones"] or "Sin observaciones registradas para esta partida.")
-
-
-def configuracion_columnas() -> dict[str, Any]:
-    return {
-        "Metrado": st.column_config.NumberColumn("Metrado", format="%.2f"),
-        "Presupuesto": st.column_config.NumberColumn("Presupuesto", format="$ %.0f"),
-        "Costo Real": st.column_config.NumberColumn("Costo Real", format="$ %.0f"),
-        "Avance Programado %": st.column_config.ProgressColumn(
-            "Avance programado", min_value=0, max_value=100, format="%.1f%%"
-        ),
-        "Avance Real %": st.column_config.ProgressColumn(
-            "Avance real", min_value=0, max_value=100, format="%.1f%%"
-        ),
-        "Estado": st.column_config.TextColumn("Estado", help="Indicador visual de estado de la partida"),
-        "Observaciones": st.column_config.TextColumn("Observaciones", width="large"),
+    partida_cols = {
+        "codigo": posiciones["item"],
+        "partida": posiciones["designacion"],
+        "unidad": posiciones["u"],
+        "cantidad": posiciones["cant"],
+        "precio": posiciones["valor"],
+        "total": posiciones["total"],
     }
 
+    registros = []
+    capitulo_actual = "Sin capítulo"
+    total_presupuesto = None
+    for _, fila in cuerpo.iterrows():
+        codigo_original = fila.iloc[partida_cols["codigo"]]
+        descripcion = fila.iloc[partida_cols["partida"]]
+        codigo = "" if pd.isna(codigo_original) else str(codigo_original).strip()
+        detalle = "" if pd.isna(descripcion) else str(descripcion).strip()
+        if any(normalizar(valor) == "total" for valor in fila if not pd.isna(valor)):
+            montos = [
+                numero(valor)
+                for valor in fila.tolist()
+                if isinstance(valor, (int, float)) and not pd.isna(valor)
+            ]
+            if montos:
+                total_presupuesto = max(montos)
+        if not detalle:
+            continue
 
-def mostrar_tabla_partidas(datos: pd.DataFrame, clave: str) -> None:
-    columnas = [
-        "Capítulo",
-        "Partida",
-        "Unidad",
-        "Metrado",
-        "Presupuesto",
-        "Costo Real",
-        "Avance Programado %",
-        "Avance Real %",
-        "Estado",
-        "Responsable",
-        "Observaciones",
-    ]
-    visible = datos[columnas].reset_index(drop=True)
-    evento = st.dataframe(
-        visible,
-        hide_index=True,
-        width="stretch",
-        height=420,
-        column_config=configuracion_columnas(),
-        on_select="rerun",
-        selection_mode="single-row",
-        key=clave,
+        codigo_numerico = re.fullmatch(r"\d+(?:\.\d+)*", codigo)
+        if codigo_numerico and "." not in codigo:
+            capitulo_actual = detalle
+
+        unidad_valor = fila.iloc[partida_cols["unidad"]]
+        unidad = "" if pd.isna(unidad_valor) else str(unidad_valor).strip()
+        cantidad = numero(fila.iloc[partida_cols["cantidad"]])
+        precio = numero(fila.iloc[partida_cols["precio"]])
+        total = numero(fila.iloc[partida_cols["total"]])
+
+        # Los encabezados de capítulos no tienen unidad ni monto, así que no son partidas valorizadas.
+        if not codigo_numerico or not unidad or (cantidad <= 0 and total <= 0):
+            continue
+        registros.append(
+            {
+                "Código": codigo,
+                "Capítulo": capitulo_actual,
+                "Partida": detalle,
+                "Unidad": unidad,
+                "Cantidad": cantidad,
+                "Precio unitario ($)": precio,
+                "Total partida ($)": total,
+            }
+        )
+
+    partidas = pd.DataFrame(registros)
+    if partidas.empty:
+        raise ValueError("La hoja «PPTO MODIFICADO» no contiene partidas valorizadas.")
+    return partidas, total_presupuesto
+
+
+def cargar_materiales(excel: pd.ExcelFile) -> pd.DataFrame:
+    tabla = leer_tabla(excel, "MATERIALES", {"item", "unidad", "cantidad"})
+
+    def columna(*candidatos: str) -> str | None:
+        return next((nombre for nombre in candidatos if nombre in tabla.columns), None)
+
+    codigo_col = columna("nº (mat-x)", "n (mat-x)", "codigo")
+    item_col = columna("item")
+    unidad_col = columna("unidad")
+    cantidad_col = columna("cantidad")
+    total_col = columna("valor con iva", "valor total")
+    precio_col = columna("precio unitario")
+    fuente_col = next(
+        (nombre for nombre in tabla.columns if nombre.startswith("columna_") and tabla[nombre].astype(str).str.contains(r"https?://", regex=True).any()),
+        None,
     )
-    filas = evento.selection.rows
-    if filas:
-        dibujar_detalle(visible.iloc[filas[0]])
-    else:
-        st.caption("Selecciona una fila para consultar su ficha técnica.")
+
+    if not all((item_col, unidad_col, cantidad_col, total_col, precio_col)):
+        raise ValueError("La hoja «MATERIALES» no contiene columnas de precios reconocibles.")
+
+    registros = []
+    for _, fila in tabla.iterrows():
+        item = fila.get(item_col)
+        if pd.isna(item) or not str(item).strip():
+            continue
+        fuente_texto = str(fila.get(fuente_col, "") or "") if fuente_col else ""
+        url_match = re.search(r"https?://\S+", fuente_texto)
+        fuente = url_match.group(0).rstrip(".,)") if url_match else ""
+        proveedor = ""
+        if fuente and "cotizad" in normalizar(fuente_texto):
+            proveedor = re.sub(r"https?://.*", "", fuente_texto).strip(" ;\"")
+        registros.append(
+            {
+                "Código": fila.get(codigo_col, "") if codigo_col else "",
+                "Material": str(item).strip(),
+                "Unidad": str(fila[unidad_col]).strip() if not pd.isna(fila[unidad_col]) else "",
+                "Cantidad referencia": numero(fila[cantidad_col]),
+                "Precio unitario neto ($)": numero(fila[precio_col]),
+                "Precio unitario con IVA ($)": numero(fila[total_col]),
+                "Proveedor indicado": proveedor or ("Fuente web" if fuente else "No indicada en el Excel"),
+                "Cotización / fuente": fuente,
+            }
+        )
+    return pd.DataFrame(registros)
+
+
+def cargar_mano_obra(excel: pd.ExcelFile) -> pd.DataFrame:
+    tabla = leer_tabla(excel, "MANO DE OBRA", {"item", "cantidad", "unidad", "valor"})
+    codigo = next((c for c in tabla.columns if "mo-x" in c or c == "codigo"), None)
+    item_col = "item"
+    cantidad_col = "cantidad"
+    unidad_col = "unidad"
+    valor_col = "valor"
+    observacion_col = next(
+        (c for c in tabla.columns if c.startswith("columna_") and tabla[c].notna().any()),
+        None,
+    )
+    registros = []
+    for _, fila in tabla.iterrows():
+        item = fila.get(item_col)
+        if pd.isna(item) or not str(item).strip():
+            continue
+        registros.append(
+            {
+                "Código": fila.get(codigo, "") if codigo else "",
+                "Cargo / especialidad": str(item).strip(),
+                "Cantidad referencia": numero(fila[cantidad_col]),
+                "Unidad": str(fila[unidad_col]).strip() if not pd.isna(fila[unidad_col]) else "",
+                "Valor unitario ($)": numero(fila[valor_col]),
+                "Observación": str(fila.get(observacion_col, "")).strip()
+                if observacion_col and not pd.isna(fila.get(observacion_col))
+                else "",
+            }
+        )
+    return pd.DataFrame(registros)
+
+
+def cargar_libro(archivo: Any) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, float | None]:
+    excel = pd.ExcelFile(archivo, engine="openpyxl")
+    hojas = {normalizar(hoja): hoja for hoja in excel.sheet_names}
+    necesarias = ["ppto modificado", "materiales", "mano de obra"]
+    faltantes = [nombre for nombre in necesarias if nombre not in hojas]
+    if faltantes:
+        raise ValueError("Faltan hojas necesarias en el Excel: " + ", ".join(faltantes))
+    partidas, total = cargar_partidas(excel)
+    materiales = cargar_materiales(excel)
+    mano_obra = cargar_mano_obra(excel)
+    return partidas, materiales, mano_obra, total
+
+
+def datos_demo() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, float | None]:
+    partidas = pd.DataFrame(
+        [
+            ["1", "1.1.1", "Permisos y derechos municipales", "GL", 1, 2_925_000, 2_925_000],
+            ["1", "1.3.2", "Replanteo, trazado y niveles", "M2", 293.2, 6_127, 1_796_461],
+            ["2", "2.1.1", "Hormigón de fundaciones", "M3", 92, 199_000, 18_308_000],
+        ],
+        columns=["Capítulo", "Código", "Partida", "Unidad", "Cantidad", "Precio unitario ($)", "Total partida ($)"],
+    )
+    materiales = pd.DataFrame(
+        columns=["Código", "Material", "Unidad", "Cantidad referencia", "Precio unitario neto ($)", "Precio unitario con IVA ($)", "Proveedor indicado", "Cotización / fuente"]
+    )
+    mano_obra = pd.DataFrame(
+        columns=["Código", "Cargo / especialidad", "Cantidad referencia", "Unidad", "Valor unitario ($)", "Observación"]
+    )
+    return partidas, materiales, mano_obra, None
+
+
+def config_precios(df: pd.DataFrame) -> dict[str, Any]:
+    return {
+        col: st.column_config.NumberColumn(col, format="$ %.0f")
+        for col in df.columns
+        if "($)" in col
+    }
 
 
 def main() -> None:
     st.markdown(
         """
         <style>
-        .block-container {padding-top: 1.7rem; padding-bottom: 2rem;}
+        .block-container {padding-top: 1.6rem; padding-bottom: 2rem;}
         [data-testid="stMetric"] {
-            background: linear-gradient(135deg, #ffffff 0%, #f5f8fc 100%);
-            border: 1px solid #e5ebf2; padding: 1rem 1.1rem; border-radius: 14px;
+            background: #f5f8fc; border: 1px solid #e5ebf2;
+            padding: 1rem 1.1rem; border-radius: 14px;
         }
-        [data-testid="stMetricLabel"] {color: #56657a;}
         </style>
         """,
         unsafe_allow_html=True,
     )
-    st.title("🏗️ Control y seguimiento de obra")
-    st.caption("Panel ejecutivo de avance físico, presupuesto y alertas de ejecución.")
+    st.title("🏗️ Presupuesto y recursos de obra")
+    st.caption("Partidas valorizadas, precios de referencia, cotizaciones disponibles y mano de obra.")
 
     with st.sidebar:
-        st.header("Datos y filtros")
+        st.header("Fuente de datos")
         archivo = st.file_uploader(
-            "Cargar archivo de presupuesto (.xlsx)",
+            "Reemplazar libro Excel (.xlsx)",
             type=["xlsx"],
-            help="Se utilizará la primera hoja. Se reconocen encabezados estándar y presupuestos con ITEM / DESIGNACIÓN.",
+            help="Se usan las hojas PPTO MODIFICADO, MATERIALES y MANO DE OBRA.",
         )
-        if archivo is None:
-            st.caption("Mostrando datos demo. Carga un Excel para ver tu obra.")
-            fuente = preparar_estados(crear_datos_demo())
-        else:
+        if archivo is not None:
+            fuente_nombre = archivo.name
             try:
-                fuente = cargar_excel(archivo)
+                partidas, materiales, mano_obra, total_libro = cargar_libro(archivo)
             except Exception as error:
                 st.error(f"No fue posible leer el Excel: {error}")
                 st.stop()
+        elif ARCHIVO_PROYECTO.exists():
+            fuente_nombre = ARCHIVO_PROYECTO.name
+            try:
+                partidas, materiales, mano_obra, total_libro = cargar_libro(ARCHIVO_PROYECTO)
+            except Exception as error:
+                st.error(f"No fue posible leer el libro del proyecto: {error}")
+                st.stop()
+        else:
+            fuente_nombre = "Datos demo ilustrativos"
+            partidas, materiales, mano_obra, total_libro = datos_demo()
+            st.info("No se encontró el Excel del proyecto junto a app.py. Se muestran datos demo.")
 
-        if fuente.empty:
-            st.warning("El archivo no contiene partidas con descripción.")
-            st.stop()
+        st.caption(f"Fuente: {fuente_nombre}")
+        capitulos = sorted(partidas["Capítulo"].dropna().unique().tolist())
+        filtro_capitulo = st.selectbox("Capítulo", ["Todos"] + capitulos)
 
-        capitulos = sorted(fuente["Capítulo"].dropna().unique().tolist())
-        estados = sorted(fuente["Estado"].dropna().unique().tolist())
-        responsables = sorted(fuente["Responsable"].dropna().unique().tolist())
-        filtro_capitulos = st.multiselect("Capítulo", capitulos, default=capitulos)
-        filtro_estados = st.multiselect("Estado", estados, default=estados)
-        filtro_responsables = st.multiselect("Responsable", responsables, default=responsables)
+    filtradas = partidas if filtro_capitulo == "Todos" else partidas[partidas["Capítulo"] == filtro_capitulo]
+    suma_partidas = float(partidas["Total partida ($)"].sum())
+    presupuesto_total = total_libro if total_libro is not None else suma_partidas
+    cantidad_cotizaciones = int(materiales["Cotización / fuente"].astype(bool).sum()) if not materiales.empty else 0
 
-    filtrados = fuente[
-        fuente["Capítulo"].isin(filtro_capitulos)
-        & fuente["Estado"].isin(filtro_estados)
-        & fuente["Responsable"].isin(filtro_responsables)
-    ].copy()
+    k1, k2, k3, k4 = st.columns(4)
+    k1.metric("Presupuesto total del libro", f"${presupuesto_total:,.0f}", help="Monto TOTAL indicado en el presupuesto, si está disponible.")
+    k2.metric("Total de partidas valorizadas", f"${suma_partidas:,.0f}", help="Suma de los totales de las partidas con unidad y precio.")
+    k3.metric("Partidas con precio", f"{len(partidas):,}", help="Cantidad de partidas identificadas en el presupuesto.")
+    k4.metric("Materiales con fuente enlazada", f"{cantidad_cotizaciones} / {len(materiales)}", help="Materiales que incluyen un enlace o referencia de cotización en el Excel.")
 
-    presupuesto = float(filtrados["Presupuesto"].sum())
-    costo_real = float(filtrados["Costo Real"].sum())
-    programado = avance_ponderado(filtrados, "Avance Programado %")
-    real = avance_ponderado(filtrados, "Avance Real %")
-    completadas = int(filtrados["Estado"].str.startswith("🟢").sum())
-    criticas = int(filtrados["Estado"].str.startswith("🔴").sum())
-    total = len(filtrados)
-
-    kpi1, kpi2, kpi3, kpi4 = st.columns(4)
-    kpi1.metric(
-        "Presupuesto vs. ejecutado ($)",
-        formatear_moneda(costo_real),
-        delta=f"{formatear_moneda(costo_real - presupuesto)} vs. presupuesto",
-        delta_color="inverse",
-        help=f"Presupuesto vigente: {formatear_moneda(presupuesto)}. El gasto ejecutado se compara contra ese monto.",
-    )
-    kpi2.metric(
-        "Avance físico real vs. programado",
-        f"{real:.1f}%",
-        delta=f"{real - programado:+.1f} pp vs. programa",
-        delta_color="normal",
-        help=f"Avance ponderado por metrado. Avance programado: {programado:.1f}%.",
-    )
-    kpi3.metric(
-        "Partidas completadas / totales",
-        f"{completadas} / {total}",
-        delta=f"{(completadas / total * 100) if total else 0:.1f}% completado",
-        help="Se considera completada una partida marcada como tal o con avance real igual o superior al 100%.",
-    )
-    kpi4.metric(
-        "Partidas críticas / atrasadas",
-        str(criticas),
-        delta=f"de {total} partidas",
-        delta_color="inverse",
-        help="Incluye estados críticos/atrasados y brechas de avance superiores a 5 puntos porcentuales.",
+    presupuesto_capitulos = (
+        partidas.groupby("Capítulo", as_index=False)
+        .agg(
+            Partidas=("Partida", "count"),
+            **{"Total partidas ($)": ("Total partida ($)", "sum")},
+        )
+        .sort_values("Total partidas ($)", ascending=False)
+        .reset_index(drop=True)
     )
 
     st.divider()
-    st.subheader("Seguimiento de partidas")
-    if filtrados.empty:
-        st.info("No hay partidas que coincidan con los filtros seleccionados.")
-        return
-
-    tab_capitulos, tab_partidas = st.tabs(
-        ["Vista agrupada por capítulos", "Vista por partidas"]
+    tab_capitulos, tab_partidas, tab_materiales, tab_mano, tab_equipo = st.tabs(
+        [
+            "Presupuesto por capítulo",
+            "Partidas y precios",
+            "Cotizaciones de materiales",
+            "Mano de obra",
+            "Integrantes",
+        ]
     )
+
     with tab_capitulos:
-        agregado = (
-            filtrados.groupby("Capítulo", as_index=False)
-            .agg(
-                Partidas=("Partida", "count"),
-                Metrado=("Metrado", "sum"),
-                Presupuesto=("Presupuesto", "sum"),
-                **{"Costo Real": ("Costo Real", "sum")},
-            )
+        st.subheader("Presupuesto separado por capítulo")
+        st.caption(
+            "Subtotales calculados sumando las partidas valorizadas de cada capítulo. "
+            "El presupuesto total del libro puede incluir gastos generales, utilidad e IVA."
         )
-        avance_capitulo = (
-            filtrados.groupby("Capítulo")[["Metrado", "Avance Programado %", "Avance Real %"]]
-            .apply(
-                lambda grupo: pd.Series(
-                    {
-                        "Avance Programado %": avance_ponderado(grupo, "Avance Programado %"),
-                        "Avance Real %": avance_ponderado(grupo, "Avance Real %"),
-                    }
-                )
-            )
-            .reset_index()
-        )
-        agregado = agregado.merge(avance_capitulo, on="Capítulo", how="left")
-        estado_capitulo = (
-            filtrados.groupby("Capítulo")["Estado"]
-            .apply(
-                lambda serie: "🔴 Atrasada / crítica"
-                if serie.str.startswith("🔴").any()
-                else "🟢 Completada"
-                if serie.str.startswith("🟢").all()
-                else "🟡 En curso"
-            )
-            .rename("Estado")
-            .reset_index()
-        )
-        agregado = agregado.merge(estado_capitulo, on="Capítulo", how="left")
-        evento = st.dataframe(
-            agregado,
+        st.dataframe(
+            presupuesto_capitulos,
             hide_index=True,
             width="stretch",
-            height=360,
             column_config={
-                "Metrado": st.column_config.NumberColumn("Metrado", format="%.2f"),
-                "Presupuesto": st.column_config.NumberColumn("Presupuesto", format="$ %.0f"),
-                "Costo Real": st.column_config.NumberColumn("Costo Real", format="$ %.0f"),
-                "Avance Programado %": st.column_config.ProgressColumn(
-                    "Avance programado", min_value=0, max_value=100, format="%.1f%%"
+                "Partidas": st.column_config.NumberColumn("Partidas", format="%d"),
+                "Total partidas ($)": st.column_config.NumberColumn(
+                    "Total partidas ($)", format="$ %.0f"
                 ),
-                "Avance Real %": st.column_config.ProgressColumn(
-                    "Avance real", min_value=0, max_value=100, format="%.1f%%"
-                ),
-                "Estado": st.column_config.TextColumn("Estado"),
             },
-            on_select="rerun",
-            selection_mode="single-row",
-            key="tabla_capitulos",
+            key="presupuesto_por_capitulo",
         )
-        filas = evento.selection.rows
-        if filas:
-            capitulo = agregado.iloc[filas[0]]["Capítulo"]
-            partidas_capitulo = filtrados[filtrados["Capítulo"] == capitulo]
-            nombres = partidas_capitulo["Partida"].tolist()
-            seleccionada = st.selectbox(
-                f"Partida de «{capitulo}» para ver detalle",
-                nombres,
-                key="partida_detalle_capitulo",
-            )
-            dibujar_detalle(partidas_capitulo[partidas_capitulo["Partida"] == seleccionada].iloc[0])
-        else:
-            st.caption("Selecciona un capítulo para abrir el detalle de una de sus partidas.")
 
     with tab_partidas:
-        mostrar_tabla_partidas(filtrados, "tabla_partidas")
+        st.subheader("Partidas de mayor incidencia presupuestaria")
+        st.caption("Ordenadas por monto total del presupuesto; los precios corresponden a los valores del Excel.")
+        top = filtradas.sort_values("Total partida ($)", ascending=False).head(20)
+        st.dataframe(
+            top,
+            hide_index=True,
+            width="stretch",
+            height=500,
+            column_config=config_precios(top),
+            key="partidas_relevantes",
+        )
+        with st.expander(f"Ver todas las partidas valorizadas ({len(filtradas)})"):
+            ordenadas = filtradas.sort_values(["Capítulo", "Código"])
+            st.dataframe(
+                ordenadas,
+                hide_index=True,
+                width="stretch",
+                height=500,
+                column_config=config_precios(ordenadas),
+                key="todas_partidas",
+            )
+
+    with tab_materiales:
+        st.subheader("Materiales y cotizaciones registradas")
+        st.caption("Se muestran los importes y fuentes que aparecen en la hoja MATERIALES; la vigencia debe confirmarse con el proveedor.")
+        if materiales.empty:
+            st.info("No hay cotizaciones de materiales disponibles en la fuente cargada.")
+        else:
+            st.dataframe(
+                materiales,
+                hide_index=True,
+                width="stretch",
+                height=540,
+                column_config={
+                    **config_precios(materiales),
+                    "Cotización / fuente": st.column_config.LinkColumn(
+                        "Cotización / fuente",
+                        display_text="Abrir fuente",
+                        help="Enlace copiado desde el libro Excel.",
+                    ),
+                },
+                key="cotizaciones_materiales",
+            )
+
+    with tab_mano:
+        st.subheader("Listado de mano de obra")
+        st.caption("Cargos, unidad de referencia y valor unitario según la hoja MANO DE OBRA.")
+        if mano_obra.empty:
+            st.info("La fuente cargada no contiene un listado de mano de obra.")
+        else:
+            st.dataframe(
+                mano_obra,
+                hide_index=True,
+                width="stretch",
+                column_config=config_precios(mano_obra),
+                key="listado_mano_obra",
+            )
+
+    with tab_equipo:
+        st.subheader("Integrantes del grupo y profesionales")
+        for inicio in range(0, len(INTEGRANTES), 2):
+            columnas = st.columns(2)
+            for columna, integrante in zip(columnas, INTEGRANTES[inicio : inicio + 2]):
+                with columna:
+                    with st.container(border=True):
+                        st.markdown(f"### {integrante['nombre']}")
+                        st.markdown(f"**{integrante['cargo']}**")
+                        st.write(integrante["descripcion"])
 
 
 if __name__ == "__main__":
